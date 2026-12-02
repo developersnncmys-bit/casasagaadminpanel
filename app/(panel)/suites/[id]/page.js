@@ -28,6 +28,8 @@ export default function SuiteEditor() {
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
+  // Why the server refused to delete (409: upcoming bookings) — then "Delete anyway" is offered
+  const [deleteBlocked, setDeleteBlocked] = useState("");
   // The suite as last loaded or saved — anything different hasn't reached the website yet
   const [savedAs, setSavedAs] = useState(isNew ? JSON.stringify(EMPTY) : null);
   const dirty = !!form && savedAs !== null && JSON.stringify(form) !== savedAs;
@@ -225,13 +227,23 @@ export default function SuiteEditor() {
               <p className="muted small">Removes it from the website. Existing bookings keep their record. To take it offline for a while, hide it instead.</p>
             </div>
             <DeleteButton
-              label="Delete suite"
+              label={deleteBlocked ? "Delete anyway" : "Delete suite"}
               onConfirm={async () => {
-                await remove(form.id);
-                toast("Suite deleted.");
-                router.replace("/suites");
+                try {
+                  await remove(form.id, { force: !!deleteBlocked });
+                  toast("Suite deleted.");
+                  router.replace("/suites");
+                } catch (err) {
+                  if (err.status === 409) setDeleteBlocked(err.message);
+                  toast(err.message, "error");
+                }
               }}
             />
+            {deleteBlocked && (
+              <p className="field-error small" role="alert">
+                {deleteBlocked}. Click “Delete anyway” to delete it regardless — those bookings stay but no longer point to a suite.
+              </p>
+            )}
           </section>
         )}
       </div>
