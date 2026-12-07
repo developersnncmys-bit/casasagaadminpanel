@@ -851,25 +851,39 @@ textarea { resize: vertical; }
 :root { --c-prc: #2b6f8f; }
 .cal3-tabs button.prc.on { background: var(--c-prc); }
 .cal3-hint.prc { color: var(--c-prc); background: rgba(43, 111, 143, 0.08); border-color: rgba(43, 111, 143, 0.45); }
-.cal3-grid.mode-price .cal3-day.is-sel { background: rgba(43, 111, 143, 0.14); box-shadow: inset 0 2px 0 var(--c-prc), inset 0 -2px 0 var(--c-prc); }
-.cal3-grid.mode-price .cal3-day.sel-start { box-shadow: inset 2px 2px 0 var(--c-prc), inset 0 -2px 0 var(--c-prc); }
-.cal3-grid.mode-price .cal3-day.sel-end { box-shadow: inset -2px 2px 0 var(--c-prc), inset 0 -2px 0 var(--c-prc); }
-.cal3-grid.mode-price .cal3-day.sel-start.sel-end { box-shadow: inset 0 0 0 2px var(--c-prc); }
-.cal3-grid.mode-price .cal3-day.is-sel .cal3-num { background: var(--c-prc); }
+/* each picked night is its own clear box with a tick (days of the week can leave gaps) */
+.cal3-grid.mode-price .cal3-day.is-sel { background: rgba(43, 111, 143, 0.13); box-shadow: inset 0 0 0 2px var(--c-prc); }
+.cal3-grid.mode-price .cal3-day.is-sel .cal3-num { background: var(--c-prc); color: #fff; opacity: 1; }
+.cal3-grid.mode-price .cal3-day.is-first { animation: cal3-pulse 1.4s ease-in-out infinite; }
+@keyframes cal3-pulse { 50% { box-shadow: inset 0 0 0 4px rgba(43, 111, 143, 0.55); } }
 .cal3-grid.mode-price .cal3-day.special:not(.is-sel) { background: rgba(184, 137, 47, 0.07); }
+.cal3-tick { width: 1.3rem; height: 1.3rem; display: grid; place-items: center; border-radius: 50%; background: var(--c-prc); color: #fff; font-size: 0.72rem; font-weight: 700; }
 .cal3-price { font-size: 0.85rem; font-weight: 600; color: var(--muted); }
-.cal3-price.up, .cal3-price.down { display: inline-block; align-self: flex-start; padding: 0.12rem 0.45rem; border-radius: 6px; color: #fff; font-weight: 700; }
+.cal3-price.up, .cal3-price.down, .cal3-price.mixed { display: inline-block; align-self: flex-start; padding: 0.12rem 0.45rem; border-radius: 6px; color: #fff; font-weight: 700; }
 .cal3-price.up { background: var(--c-out); }
 .cal3-price.down { background: var(--c-in); }
-.cal3-steps.prc li.now { border-color: var(--c-prc); background: rgba(43, 111, 143, 0.05); }
-.cal3-steps.prc li.now span { background: var(--c-prc); border-color: var(--c-prc); }
-.cal3-price-form { margin-bottom: 1rem; }
-.cal3-price-form .cal3-actions { border-top: 0; padding-top: 0.4rem; }
+.cal3-price.mixed { background: var(--c-prc); }
+.cal3-price-intro { margin: 0.3rem 0 1rem; }
+.cal3-price-form { display: grid; gap: 0.9rem; margin-bottom: 1rem; }
+.cal3-price-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.cal3-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 0.3rem; }
+.cal3-days button { padding: 0.5rem 0; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel); font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+.cal3-days button.on { background: var(--c-prc); border-color: var(--c-prc); color: #fff; }
+.cal3-day-quick { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; margin-top: 0.15rem; }
+.cal3-day-quick button { font-size: 0.8rem; font-weight: 600; color: var(--c-prc); text-decoration: underline; text-underline-offset: 3px; }
+.cal3-preview { padding: 0.7rem 0.8rem; border-radius: 10px; background: rgba(43, 111, 143, 0.06); border: 1px solid rgba(43, 111, 143, 0.25); }
+.cal3-preview ul { list-style: none; display: grid; gap: 0.3rem; margin-top: 0.5rem; max-height: 200px; overflow-y: auto; }
+.cal3-preview li { display: flex; justify-content: space-between; gap: 0.6rem; font-size: 0.85rem; }
+.cal3-preview li b.up { color: var(--c-out); } .cal3-preview li b.down { color: var(--c-in); }
+.cal3-price-form .cal3-actions { border-top: 0; padding-top: 0; }
 .cal3-group-title.prc { color: var(--c-prc); margin-top: 1.2rem; } .cal3-group-title.prc span { background: var(--c-prc); }
+.cal3-runs { margin-bottom: 0.7rem; }
+.cal3-runs-suite { font-weight: 600; font-size: 0.88rem; margin-bottom: 0.3rem; }
 .cal3-block-list.prc li { border-color: rgba(43, 111, 143, 0.25); border-left-color: var(--c-prc); }
 @media (max-width: 860px) {
   .cal3-price { font-size: 0.62rem; }
-  .cal3-price.up, .cal3-price.down { align-self: center; padding: 0.05rem 0.2rem; }
+  .cal3-price.up, .cal3-price.down, .cal3-price.mixed { align-self: center; padding: 0.05rem 0.2rem; }
+  .cal3-tick { display: none; }
 }
 
 .cal3-legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.4rem; margin-top: 0.9rem; font-size: 0.85rem; }
