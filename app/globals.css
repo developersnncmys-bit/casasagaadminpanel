@@ -847,6 +847,31 @@ textarea { resize: vertical; }
 .cal3-block-when { display: grid; gap: 0.1rem; text-align: left; min-width: 0; }
 .cal3-block-when strong { font-size: 0.9rem; }
 
+/* Prices view: one suite's price each night; nights with their own price in colour */
+:root { --c-prc: #2b6f8f; }
+.cal3-tabs button.prc.on { background: var(--c-prc); }
+.cal3-hint.prc { color: var(--c-prc); background: rgba(43, 111, 143, 0.08); border-color: rgba(43, 111, 143, 0.45); }
+.cal3-grid.mode-price .cal3-day.is-sel { background: rgba(43, 111, 143, 0.14); box-shadow: inset 0 2px 0 var(--c-prc), inset 0 -2px 0 var(--c-prc); }
+.cal3-grid.mode-price .cal3-day.sel-start { box-shadow: inset 2px 2px 0 var(--c-prc), inset 0 -2px 0 var(--c-prc); }
+.cal3-grid.mode-price .cal3-day.sel-end { box-shadow: inset -2px 2px 0 var(--c-prc), inset 0 -2px 0 var(--c-prc); }
+.cal3-grid.mode-price .cal3-day.sel-start.sel-end { box-shadow: inset 0 0 0 2px var(--c-prc); }
+.cal3-grid.mode-price .cal3-day.is-sel .cal3-num { background: var(--c-prc); }
+.cal3-grid.mode-price .cal3-day.special:not(.is-sel) { background: rgba(184, 137, 47, 0.07); }
+.cal3-price { font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.cal3-price.up, .cal3-price.down { display: inline-block; align-self: flex-start; padding: 0.12rem 0.45rem; border-radius: 6px; color: #fff; font-weight: 700; }
+.cal3-price.up { background: var(--c-out); }
+.cal3-price.down { background: var(--c-in); }
+.cal3-steps.prc li.now { border-color: var(--c-prc); background: rgba(43, 111, 143, 0.05); }
+.cal3-steps.prc li.now span { background: var(--c-prc); border-color: var(--c-prc); }
+.cal3-price-form { margin-bottom: 1rem; }
+.cal3-price-form .cal3-actions { border-top: 0; padding-top: 0.4rem; }
+.cal3-group-title.prc { color: var(--c-prc); margin-top: 1.2rem; } .cal3-group-title.prc span { background: var(--c-prc); }
+.cal3-block-list.prc li { border-color: rgba(43, 111, 143, 0.25); border-left-color: var(--c-prc); }
+@media (max-width: 860px) {
+  .cal3-price { font-size: 0.62rem; }
+  .cal3-price.up, .cal3-price.down { align-self: center; padding: 0.05rem 0.2rem; }
+}
+
 .cal3-legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.4rem; margin-top: 0.9rem; font-size: 0.85rem; }
 .cal3-legend span { display: inline-flex; align-items: center; gap: 0.45rem; }
 .cal3-legend i { width: 14px; height: 6px; border-radius: 99px; }

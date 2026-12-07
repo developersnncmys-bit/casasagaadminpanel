@@ -12,7 +12,7 @@ import Pagination, { usePaged } from "@/components/Pagination";
 import { checkEmail, checkName, checkNumber, checkPhone, checkText, collect } from "@/lib/validate";
 import {
   BOOKING_SOURCES, BOOKING_STATUSES, HOLDING, PAYMENT_MODES, STATUS_TONE, cap, fmtDate, fmtDateTime, formatINR, sourceLabel, SOURCE_INFO,
-  fullName, nightsBetween, plural, statusLabel, todayISO, unpaidExpired, waGuest,
+  fullName, nightRatesText, nightlyPrices, nightsBetween, plural, statusLabel, todayISO, unpaidExpired, waGuest,
 } from "@/lib/format";
 
 const EMPTY = {
@@ -25,9 +25,10 @@ const round = (n) => Math.round(n * 100) / 100;
 
 // Same sums as the backend (services/booking.service.js), for the live preview.
 // An empty GST or convenience fee box means "auto": the suite's GST %, the fee from Settings.
-function bill(form, suite, pricing = {}) {
+// `nightly` = each night's price when the stay is priced by date (Calendar → Prices), else null
+function bill(form, suite, pricing = {}, nightly = null) {
   const nights = nightsBetween(form.checkIn, form.checkOut);
-  const roomTotal = round(nights * num(form.rate));
+  const roomTotal = round(nightly ? nightly.reduce((t, n) => t + n.price, 0) : nights * num(form.rate));
   // Guests over what the suite's price covers pay its extra-guest charge each night
   const extraGuests = Math.max(num(form.guests) - (suite?.includedGuests || 2), 0);
   const extraGuestRate = num(form.extraGuestRate) || suite?.extraGuestPrice || 0;
@@ -91,7 +92,8 @@ function BookingForm({ initial, suites, addons, settings, onSave, onClose, onDel
     ...EMPTY,
     ...initial,
     occasion: initial.occasion ?? "",
-    rate: initial.rate ?? suites.find((s) => s.id === initial.suite)?.price ?? "",
+    // Empty = automatic: the suite's price for each night (Calendar → Prices)
+    rate: initial.id ? initial.rate ?? "" : "",
     taxRate: initial.taxRate ?? "",
     convenienceFee: initial.convenienceFee ?? "",
     addonItems: initial.addonItems?.length
@@ -104,7 +106,19 @@ function BookingForm({ initial, suites, addons, settings, onSave, onClose, onDel
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const avail = useAvailability(form.checkIn, form.checkOut, initial.id);
-  const b = bill(form, suites.find((s) => s.id === form.suite), settings.invoice);
+  const suiteNow = suites.find((s) => s.id === form.suite);
+  // Nightly prices, as the server works them out: an empty rate box takes the calendar price of
+  // each night; a booking already priced by date keeps those prices (re-priced if the dates change)
+  const byCalendar = nightlyPrices(suiteNow, form.checkIn, form.checkOut);
+  const sameStay = form.suite === initial.suite && form.checkIn === initial.checkIn && form.checkOut === initial.checkOut;
+  const nightly =
+    form.rate === ""
+      ? byCalendar
+      : initial.nightRates?.length && Number(form.rate) === initial.rate && form.suite === initial.suite
+        ? sameStay ? initial.nightRates : byCalendar
+        : null;
+  const b = bill(form, suiteNow, settings.invoice, nightly?.length ? nightly : null);
+  const autoRate = byCalendar.length ? round(byCalendar.reduce((t, n) => t + n.price, 0) / byCalendar.length) : suiteNow?.price;
 
   const set = (k) => (e) => {
     // Phone keeps digits only (10 at most, a pasted +91 / 0 dropped); name keeps letters, numbers, spaces and . ' -
@@ -120,7 +134,7 @@ function BookingForm({ initial, suites, addons, settings, onSave, onClose, onDel
   const chooseSuite = (e) => {
     const s = suites.find((x) => x.id === e.target.value);
     // A different suite brings its own nightly price, GST % and fee
-    setForm((f) => ({ ...f, suite: e.target.value, rate: s ? s.price : f.rate, taxRate: "", convenienceFee: "" }));
+    setForm((f) => ({ ...f, suite: e.target.value, rate: s ? "" : f.rate, taxRate: "", convenienceFee: "" }));
     setErrors((er) => ({ ...er, suite: undefined }));
   };
   const toggleAddon = (a) =>
@@ -145,7 +159,7 @@ function BookingForm({ initial, suites, addons, settings, onSave, onClose, onDel
       phone: checkPhone(form.phone),
       email: checkEmail(form.email),
       guests: chosen && Number(form.guests) > (chosen.maxGuests || 10) && Number(form.guests) !== Number(initial.guests) ? `The ${fullName(chosen.name)} takes up to ${chosen.maxGuests} guests.` : "",
-      rate: checkNumber(form.rate, { min: 1, max: 1000000, label: "nightly rate" }),
+      rate: checkNumber(form.rate, { min: 1, max: 1000000, optional: true, label: "nightly rate" }),
       taxRate: checkNumber(form.taxRate, { min: 0, max: 100, optional: true, label: "GST %" }),
       convenienceFee: checkNumber(form.convenienceFee, { min: 0, max: 100000, optional: true, label: "convenience fee" }),
       discount: checkNumber(form.discount, { min: 0, max: subtotal || 0, optional: true, label: "discount" }) && (num(form.discount) < 0 ? "The discount can't be negative." : "The discount can't be more than the base fee."),
@@ -164,7 +178,8 @@ function BookingForm({ initial, suites, addons, settings, onSave, onClose, onDel
       await onSave({
         ...form,
         guests: Number(form.guests),
-        rate: num(form.rate),
+        // "" = the suite's price for each night (Calendar → Prices)
+        rate: form.rate === "" ? "" : num(form.rate),
         discount: num(form.discount),
         // "" = let the server work it out
         taxRate: form.taxRate === "" ? "" : num(form.taxRate),
@@ -272,8 +287,12 @@ function BookingForm({ initial, suites, addons, settings, onSave, onClose, onDel
 
         <h3 className="form-section">Price &amp; payment</h3>
         <div className="form-grid form-grid-3">
-          <Field label="Base fee per night (₹)" error={errors.rate}>
-            <input type="number" min="0" value={form.rate} onChange={set("rate")} />
+          <Field
+            label="Base fee per night (₹)"
+            error={errors.rate}
+            hint={form.rate === "" ? "Empty = the suite's price for each date (Calendar → Prices)" : "Every night at this price · empty it for the calendar prices"}
+          >
+            <input type="number" min="0" value={form.rate} onChange={set("rate")} placeholder={autoRate ? `Auto: ${formatINR(autoRate)}${new Set(byCalendar.map((n) => n.price)).size > 1 ? " avg" : ""}` : "Auto"} />
           </Field>
           <Field label="Convenience fee (₹)" error={errors.convenienceFee} hint={form.online ? "Online booking — leave empty for automatic" : "Online bookings only; leave empty for none"}>
             <input type="number" min="0" step="0.01" value={form.convenienceFee} onChange={set("convenienceFee")} placeholder={`Auto: ${formatINR(b.autoFee)}`} />
@@ -311,7 +330,14 @@ function BookingForm({ initial, suites, addons, settings, onSave, onClose, onDel
 
       <h3 className="form-section">Bill (calculated automatically)</h3>
       <dl className="bill">
-        <dt>Base fee · {b.nights ? `${plural(b.nights, "night")} × ${formatINR(form.rate)}` : "—"}</dt><dd>{formatINR(b.roomTotal)}</dd>
+        <dt>
+          Base fee ·{" "}
+          {!b.nights
+            ? "—"
+            : nightly?.length && nightRatesText(nightly)
+              ? nightRatesText(nightly)
+              : `${plural(b.nights, "night")} × ${formatINR(nightly?.length ? nightly[0].price : form.rate)}`}
+        </dt><dd>{formatINR(b.roomTotal)}</dd>
         {b.extraGuestTotal > 0 && (<><dt>Extra guest{b.extraGuests > 1 ? `s (${b.extraGuests})` : ""} · {plural(b.nights, "night")} × {formatINR(b.extraGuestRate)}</dt><dd>{formatINR(b.extraGuestTotal)}</dd></>)}
         <dt>Add-ons</dt><dd>{formatINR(b.addonTotal)}</dd>
         {num(form.discount) > 0 && (<><dt>Discount</dt><dd>− {formatINR(form.discount)}</dd></>)}
@@ -535,7 +561,7 @@ function BookingDetail({ booking: b, suites, settings, onClose, onEdit, onChange
 
       <h3 className="form-section">Bill</h3>
       <dl className="bill">
-        <dt>Base fee · {plural(b.nights || 0, "night")} × {formatINR(b.rate)}</dt><dd>{formatINR(b.roomTotal)}</dd>
+        <dt>Base fee · {nightRatesText(b.nightRates) || `${plural(b.nights || 0, "night")} × ${formatINR(b.rate)}`}</dt><dd>{formatINR(b.roomTotal)}</dd>
         {b.extraGuestTotal > 0 && (<><dt>Extra guest{b.extraGuests > 1 ? `s (${b.extraGuests})` : ""} · {plural(b.nights || 0, "night")} × {formatINR(b.extraGuestRate)}</dt><dd>{formatINR(b.extraGuestTotal)}</dd></>)}
         <dt>Add-ons</dt><dd>{formatINR(b.addonTotal)}</dd>
         {b.discount > 0 && (<><dt>Discount{b.discountNote ? ` · ${b.discountNote}` : ""}</dt><dd>− {formatINR(b.discount)}</dd></>)}

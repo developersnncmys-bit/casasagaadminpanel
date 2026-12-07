@@ -3,10 +3,10 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import BlockForm, { blockCovers, blockDates, blockLabel } from "@/components/BlockForm";
-import { Badge, DeleteButton, Loading, PageHeader } from "@/components/ui";
+import { Badge, DeleteButton, Field, Loading, PageHeader } from "@/components/ui";
 import { useToast } from "@/components/Toast";
-import { useCollection, useSettings } from "@/lib/api";
-import { BOOKING_STATUSES, STATUS_TONE, addDays, byOrder, fmtDate, fullName, holdsRoom, nightsBetween, plural, statusLabel, todayISO } from "@/lib/format";
+import { api, useCollection, useSettings } from "@/lib/api";
+import { BOOKING_STATUSES, STATUS_TONE, addDays, byOrder, fmtDate, formatINR, fullName, holdsRoom, nightsBetween, plural, priceOn, statusLabel, todayISO } from "@/lib/format";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -28,22 +28,37 @@ function monthGrid(ym) {
   return Array.from({ length: 42 }, (_, i) => addDays(start, i));
 }
 
+// Nights with their own price, joined into runs of the same price: [{ from, to, price }]
+function priceRuns(datePrices = [], from) {
+  const runs = [];
+  for (const p of datePrices.filter((x) => x.date >= from)) {
+    const last = runs[runs.length - 1];
+    if (last && last.price === p.price && addDays(last.to, 1) === p.date) last.to = p.date;
+    else runs.push({ from: p.date, to: p.date, price: p.price });
+  }
+  return runs;
+}
+
 /**
- * Month calendar with two views:
+ * Month calendar with three views:
  * - Bookings: rooms free each night and who checks in, with the picked day's guests beside it
  * - Block dates: tap the first and last night to close them; blocked nights show in red
+ * - Prices: one suite's price each night; tap the first and last night to set a different price
  */
 export default function Calendar() {
   const router = useRouter();
   const { items: bookings, error } = useCollection("bookings");
-  const { items: suites } = useCollection("suites");
+  const { items: suites, setItems: setSuites } = useCollection("suites");
+  const [newPrice, setNewPrice] = useState("");
+  const [priceError, setPriceError] = useState("");
+  const [savingPrice, setSavingPrice] = useState(false);
   const { settings } = useSettings();
   const { items: loadedBlocks, error: blocksError, save: saveBlock, remove: removeBlock } = useCollection("blocks");
   // If blocked dates can't be loaded (e.g. an older server), the calendar still opens without them
   const blocks = loadedBlocks || (blocksError ? [] : null);
   const toast = useToast();
   const today = todayISO();
-  const [view, setView] = useState("bookings"); // "bookings" | "block"
+  const [view, setView] = useState("bookings"); // "bookings" | "block" | "prices"
   const [blocking, setBlocking] = useState(null); // the Block dates form's starting values
   const [ym, setYm] = useState(monthKey(today));
   const [day, setDay] = useState(today);
@@ -108,21 +123,51 @@ export default function Calendar() {
     if (window.innerWidth <= 1200) setTimeout(() => document.querySelector(".cal3-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
-  // Block view: the first tap picks the first night, the second the last night, then the form opens
+  // Prices view: the suite whose prices are shown (the one picked above, else the first)
+  const priceSuite = suiteOf(show) || sortedSuites[0];
+
+  // Block / Prices view: the first tap picks the first night, the second the last night;
+  // then the block form opens, or the price box is ready
   const pickNight = (d) => {
     if (d < today) return;
     if (!sel.from || sel.to || d < sel.from) {
       setSel({ from: d, to: "" });
+      setNewPrice(view === "prices" && priceSuite ? String(priceOn(priceSuite, d)) : "");
+      setPriceError("");
       toPanel();
       return;
     }
     setSel({ from: sel.from, to: d });
-    setBlocking({ from: sel.from, to: d, scope: show });
+    if (view === "block") setBlocking({ from: sel.from, to: d, scope: show });
   };
   const inSel = (d) => sel.from && d >= sel.from && d <= (sel.to || sel.from);
   const switchView = (v) => {
     setView(v);
     setSel({ from: "", to: "" });
+    setPriceError("");
+    // Prices are set for one suite at a time
+    if (v === "prices" && !suiteOf(show) && sortedSuites[0]) setShow(sortedSuites[0].id);
+  };
+
+  // Saves a price for the picked nights; price "" puts them back to the suite's usual price
+  const savePrice = async (price, range = { from: sel.from, to: sel.to || sel.from }) => {
+    if (!priceSuite || !range.from) return;
+    if (price !== "" && !(Number(price) >= 1)) return setPriceError("Enter a price of at least ₹1.");
+    setSavingPrice(true);
+    setPriceError("");
+    try {
+      const saved = await api(`/api/suites/${priceSuite.id}/date-prices`, { method: "PUT", body: { from: range.from, to: range.to, price: price === "" ? null : Number(price) } });
+      setSuites((list) => list.map((s) => (s.id === saved.id ? saved : s)));
+      const when = range.from === range.to ? shortDay(range.from) : `${shortDay(range.from)} → ${shortDay(range.to)}`;
+      toast(price === "" || Number(price) === priceSuite.price
+        ? `${fullName(priceSuite.name)}: ${when} back to the usual ${formatINR(priceSuite.price)}.`
+        : `${fullName(priceSuite.name)}: ${formatINR(price)} a night on ${when}.`);
+      setSel({ from: "", to: "" });
+    } catch (e) {
+      setPriceError(e.message);
+    } finally {
+      setSavingPrice(false);
+    }
   };
 
   const picked = onDay(day);
@@ -157,7 +202,7 @@ export default function Calendar() {
 
   return (
     <>
-      <PageHeader title="Calendar" subtitle={view === "block" ? "Close nights so nobody can book them" : "Rooms free each night and who is checking in"}>
+      <PageHeader title="Calendar" subtitle={view === "block" ? "Close nights so nobody can book them" : view === "prices" ? "Set a different price for particular nights" : "Rooms free each night and who is checking in"}>
         <button className="btn btn-ghost" onClick={() => router.push(`/bookings?new=1&checkIn=${day >= today ? day : today}`)}>
           <Icon name="plus" size={15} /> New booking
         </button>
@@ -171,6 +216,9 @@ export default function Calendar() {
           <Icon name="x" size={17} /> Block dates
           {upcomingBlocks.length > 0 && <span className="cal3-tab-count">{upcomingBlocks.length}</span>}
         </button>
+        <button role="tab" aria-selected={view === "prices"} className={`prc ${view === "prices" ? "on" : ""}`} onClick={() => switchView("prices")} disabled={!suites.length}>
+          <Icon name="rupee" size={17} /> Prices
+        </button>
       </div>
 
       <div className="cal3-bar panel">
@@ -180,11 +228,23 @@ export default function Calendar() {
           <button className="icon-btn" onClick={() => goMonth(shiftMonth(ym, 1))} aria-label="Next month">›</button>
           <button className="btn btn-ghost btn-sm" onClick={() => goMonth(monthKey(today))}>Today</button>
         </div>
-        <select value={show} onChange={(e) => setShow(e.target.value)} className="select-sm cal3-show" aria-label="Which suites to show">
-          <option value="all">All properties</option>
-          <optgroup label="Property">
-            {locations.map((l) => <option key={l.id} value={`loc:${l.id}`}>{l.name}</option>)}
-          </optgroup>
+        <select
+          value={view === "prices" ? priceSuite?.id || "" : show}
+          onChange={(e) => {
+            setShow(e.target.value);
+            if (view === "prices") setSel({ from: "", to: "" });
+          }}
+          className="select-sm cal3-show"
+          aria-label="Which suites to show"
+        >
+          {view !== "prices" && (
+            <>
+              <option value="all">All properties</option>
+              <optgroup label="Property">
+                {locations.map((l) => <option key={l.id} value={`loc:${l.id}`}>{l.name}</option>)}
+              </optgroup>
+            </>
+          )}
           <optgroup label="One suite / flat">
             {sortedSuites.map((s) => (
               <option key={s.id} value={s.id}>{fullName(s.name)}{locations.length > 1 ? ` — ${locations.find((l) => l.id === s.location)?.name || ""}` : ""}</option>
@@ -203,9 +263,19 @@ export default function Calendar() {
               : `${shortDay(sel.from)} → ${shortDay(sel.to)} picked.`}
         </p>
       )}
+      {view === "prices" && priceSuite && (
+        <p className="cal3-hint prc">
+          <Icon name="rupee" size={15} />
+          {!sel.from
+            ? `${fullName(priceSuite.name)} · usual price ${formatINR(priceSuite.price)} a night. Tap the first night to change, then the last night.`
+            : !sel.to
+              ? `First night: ${shortDay(sel.from)}. Now tap the last night (or the same day for one night).`
+              : `${shortDay(sel.from)} → ${shortDay(sel.to)} picked — enter the price beside the calendar.`}
+        </p>
+      )}
 
       <div className="cal3">
-        <div className={`panel cal3-grid ${view === "block" ? "mode-block" : ""}`}>
+        <div className={`panel cal3-grid ${view === "block" ? "mode-block" : view === "prices" ? "mode-block mode-price" : ""}`}>
           {WEEKDAYS.map((w) => (
             <div key={w} className="cal3-head">{w}</div>
           ))}
@@ -214,6 +284,28 @@ export default function Calendar() {
             const dayBlocks = blocksOn(d);
             const past = d < today;
             const cls = ["cal3-day", outside && "outside", past && "past", d === today && "is-today", dayBlocks.length && "blocked"];
+
+            if (view === "prices") {
+              const price = priceOn(priceSuite, d);
+              const special = price !== priceSuite?.price;
+              return (
+                <button
+                  type="button"
+                  key={d}
+                  className={[...cls.filter((c) => c !== "blocked"), special && "special", inSel(d) && "is-sel", d === sel.from && "sel-start", d === (sel.to || sel.from) && "sel-end"].filter(Boolean).join(" ")}
+                  onClick={() => pickNight(d)}
+                  disabled={past}
+                  aria-label={`${dayTitle(d)}: ${formatINR(price)}${special ? " (special price)" : ""}`}
+                >
+                  <span className="cal3-num">{Number(d.slice(8))}</span>
+                  {priceSuite && (
+                    <span className={`cal3-price ${special ? (price > priceSuite.price ? "up" : "down") : ""}`}>
+                      {formatINR(price)}
+                    </span>
+                  )}
+                </button>
+              );
+            }
 
             if (view === "block") {
               return (
@@ -310,6 +402,51 @@ export default function Calendar() {
               )}
             </div>
           </aside>
+        ) : view === "prices" ? (
+          <aside className="panel cal3-panel">
+            <p className="eyebrow">Prices · {priceSuite ? fullName(priceSuite.name) : ""}</p>
+            <p className="muted small">Usual price {formatINR(priceSuite?.price)} a night. Nights with a different price show in colour; the website and new bookings use them.</p>
+            <ol className="cal3-steps prc">
+              <li className={sel.from ? "done" : "now"}><span>1</span> First night{sel.from && <b>{shortDay(sel.from)}</b>}</li>
+              <li className={sel.to ? "done" : sel.from ? "now" : ""}><span>2</span> Last night{sel.to && <b>{shortDay(sel.to)}</b>}</li>
+              <li className={sel.from ? "now" : ""}><span>3</span> Price &amp; save</li>
+            </ol>
+            {sel.from && (
+              <form
+                className="cal3-price-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  savePrice(newPrice);
+                }}
+              >
+                <Field label={`Price a night for ${plural(nightsSel, "night")} (₹)`} error={priceError}>
+                  <input type="number" min="1" step="1" value={newPrice} onChange={(e) => setNewPrice(e.target.value)} autoFocus />
+                </Field>
+                <div className="cal3-actions">
+                  <button type="submit" className="btn btn-gold btn-sm" disabled={savingPrice}>{savingPrice ? "Saving…" : "Save price"}</button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => savePrice("")} disabled={savingPrice}>Back to usual price</button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSel({ from: "", to: "" })}>Clear</button>
+                </div>
+              </form>
+            )}
+
+            <h3 className="cal3-group-title prc">Special prices <span>{priceRuns(priceSuite?.datePrices, today).length}</span></h3>
+            {priceRuns(priceSuite?.datePrices, today).length ? (
+              <ul className="cal3-block-list prc">
+                {priceRuns(priceSuite.datePrices, today).map((r) => (
+                  <li key={r.from}>
+                    <button type="button" className="cal3-block-when" onClick={() => setYm(monthKey(r.from))} title="Show on the calendar">
+                      <strong>{r.from === r.to ? shortDay(r.from) : `${shortDay(r.from)} → ${shortDay(r.to)}`}</strong>
+                      <span className="muted small">{formatINR(r.price)} a night · usually {formatINR(priceSuite.price)}</span>
+                    </button>
+                    <DeleteButton small label="Remove" onConfirm={() => savePrice("", r)} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted small">No special prices — every night is {formatINR(priceSuite?.price)}.</p>
+            )}
+          </aside>
         ) : (
           <aside className="panel cal3-panel">
             <p className="eyebrow">Block dates</p>
@@ -354,6 +491,13 @@ export default function Calendar() {
           <span><i className="full" /> Full</span>
           <span><i className="arr" /> Name = guest checking in</span>
           <span><i className="blk" /> Some rooms blocked</span>
+        </div>
+      )}
+      {view === "prices" && (
+        <div className="cal3-legend">
+          <span><span className="cal3-price up">₹</span> Higher than usual</span>
+          <span><span className="cal3-price down">₹</span> Lower than usual</span>
+          <span><span className="cal3-price">₹</span> Usual price</span>
         </div>
       )}
 
